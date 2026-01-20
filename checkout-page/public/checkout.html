@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Payment Checkout</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f5f5; }
+    .checkout-container { max-width: 500px; margin: 50px auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+    h2 { margin-bottom: 20px; color: #333; }
+    .order-summary { background: #f9f9f9; padding: 15px; border-radius: 6px; margin-bottom: 25px; }
+    .order-summary div { display: flex; justify-content: space-between; margin: 8px 0; }
+    .order-summary label { font-weight: 600; color: #666; }
+    .order-summary span { color: #333; }
+    .payment-methods { display: flex; gap: 10px; margin-bottom: 25px; }
+    .payment-methods button { flex: 1; padding: 12px; border: 2px solid #ddd; background: white; border-radius: 6px; cursor: pointer; font-weight: 600; transition: all 0.2s; }
+    .payment-methods button:hover { border-color: #007bff; }
+    .payment-methods button.active { border-color: #007bff; background: #007bff; color: white; }
+    form { display: none; }
+    form.visible { display: block; }
+    input, textarea { width: 100%; padding: 12px; margin-bottom: 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+    input:focus { outline: none; border-color: #007bff; box-shadow: 0 0 0 3px rgba(0,123,255,0.1); }
+    .pay-button { background: #007bff; color: white; border: none; padding: 14px; border-radius: 6px; cursor: pointer; font-size: 16px; font-weight: 600; width: 100%; }
+    .pay-button:hover { background: #0056b3; }
+    .pay-button:disabled { background: #ccc; cursor: not-allowed; }
+    .state { display: none; text-align: center; }
+    .state.visible { display: block; }
+    .spinner { border: 4px solid #f3f3f3; border-top: 4px solid #007bff; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 20px auto; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    .success-state { color: green; }
+    .success-state h2 { color: green; }
+    .error-state { color: #dc3545; }
+    .error-state h2 { color: #dc3545; }
+    .error-state button { background: #dc3545; margin-top: 15px; }
+    .error-state button:hover { background: #c82333; }
+  </style>
+</head>
+<body>
+  <div data-test-id="checkout-container" class="checkout-container">
+    <div data-test-id="order-summary" class="order-summary">
+      <h2>Complete Payment</h2>
+      <div>
+        <label>Amount:</label>
+        <span data-test-id="order-amount">₹0.00</span>
+      </div>
+      <div>
+        <label>Order ID:</label>
+        <span data-test-id="order-id">-</span>
+      </div>
+    </div>
+
+    <div data-test-id="payment-methods" class="payment-methods">
+      <button data-test-id="method-upi" data-method="upi">UPI</button>
+      <button data-test-id="method-card" data-method="card">Card</button>
+    </div>
+
+    <form data-test-id="upi-form" id="upi-form">
+      <input data-test-id="vpa-input" id="vpa" type="text" placeholder="username@bank" required />
+      <button data-test-id="pay-button" class="pay-button" type="submit">Pay</button>
+    </form>
+
+    <form data-test-id="card-form" id="card-form">
+      <input data-test-id="card-number-input" id="card-number" type="text" placeholder="Card Number" required />
+      <input data-test-id="expiry-input" id="expiry" type="text" placeholder="MM/YY" required />
+      <input data-test-id="cvv-input" id="cvv" type="text" placeholder="CVV" required />
+      <input data-test-id="cardholder-name-input" id="holder-name" type="text" placeholder="Name on Card" required />
+      <button data-test-id="pay-button" class="pay-button" type="submit">Pay</button>
+    </form>
+
+    <div data-test-id="processing-state" class="state" id="processing">
+      <div class="spinner"></div>
+      <span data-test-id="processing-message">Processing payment...</span>
+    </div>
+
+    <div data-test-id="success-state" class="state success-state" id="success">
+      <h2>Payment Successful!</h2>
+      <div style="margin: 15px 0;">
+        <label>Payment ID:</label>
+        <span data-test-id="payment-id">-</span>
+      </div>
+      <span data-test-id="success-message">Your payment has been processed successfully</span>
+    </div>
+
+    <div data-test-id="error-state" class="state error-state" id="error">
+      <h2>Payment Failed</h2>
+      <span data-test-id="error-message">Payment could not be processed</span>
+      <button data-test-id="retry-button" class="pay-button" onclick="location.reload()">Try Again</button>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = 'http://localhost:8000';
+    let orderId = null;
+    let selectedMethod = 'upi';
+
+    // Get order_id from URL
+    const params = new URLSearchParams(window.location.search);
+    orderId = params.get('order_id');
+
+    if (!orderId) {
+      document.querySelector('[data-test-id="error-message"]').textContent = 'No order ID provided';
+      showState('error');
+    } else {
+      fetchOrder();
+    }
+
+    async function fetchOrder() {
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/orders/${orderId}/public`);
+        if (!res.ok) throw new Error('Order not found');
+        const order = await res.json();
+        
+        document.querySelector('[data-test-id="order-id"]').textContent = order.id;
+        document.querySelector('[data-test-id="order-amount"]').textContent = `₹${(order.amount / 100).toFixed(2)}`;
+        
+        setupPaymentMethods();
+      } catch (err) {
+        document.querySelector('[data-test-id="error-message"]').textContent = err.message;
+        showState('error');
+      }
+    }
+
+    function setupPaymentMethods() {
+      document.querySelectorAll('[data-test-id="payment-methods"] button').forEach(btn => {
+        btn.addEventListener('click', function() {
+          selectedMethod = this.dataset.method;
+          document.querySelectorAll('[data-test-id="payment-methods"] button').forEach(b => b.classList.remove('active'));
+          this.classList.add('active');
+          
+          document.getElementById('upi-form').classList.remove('visible');
+          document.getElementById('card-form').classList.remove('visible');
+          
+          if (selectedMethod === 'upi') {
+            document.getElementById('upi-form').classList.add('visible');
+          } else {
+            document.getElementById('card-form').classList.add('visible');
+          }
+        });
+      });
+
+      document.getElementById('upi-form').addEventListener('submit', handleUPIPayment);
+      document.getElementById('card-form').addEventListener('submit', handleCardPayment);
+
+      // Show UPI by default
+      document.querySelector('[data-test-id="method-upi"]').click();
+    }
+
+    async function handleUPIPayment(e) {
+      e.preventDefault();
+      const vpa = document.getElementById('vpa').value;
+      
+      try {
+        showState('processing');
+        const res = await fetch(`${API_BASE}/api/v1/payments/public`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order_id: orderId, method: 'upi', vpa })
+        });
+        
+        if (!res.ok) throw new Error('Failed to create payment');
+        const payment = await res.json();
+        
+        pollPaymentStatus(payment.id);
+      } catch (err) {
+        document.querySelector('[data-test-id="error-message"]').textContent = err.message;
+        showState('error');
+      }
+    }
+
+    async function handleCardPayment(e) {
+      e.preventDefault();
+      const cardNumber = document.getElementById('card-number').value.replace(/\s/g, '');
+      const expiry = document.getElementById('expiry').value;
+      const [month, year] = expiry.split('/');
+      const cvv = document.getElementById('cvv').value;
+      const holderName = document.getElementById('holder-name').value;
+      
+      try {
+        showState('processing');
+        const res = await fetch(`${API_BASE}/api/v1/payments/public`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            order_id: orderId,
+            method: 'card',
+            card: { number: cardNumber, expiry_month: month, expiry_year: year, cvv, holder_name: holderName }
+          })
+        });
+        
+        if (!res.ok) throw new Error('Failed to create payment');
+        const payment = await res.json();
+        
+        pollPaymentStatus(payment.id);
+      } catch (err) {
+        document.querySelector('[data-test-id="error-message"]').textContent = err.message;
+        showState('error');
+      }
+    }
+
+    async function pollPaymentStatus(paymentId, attempts = 0) {
+      if (attempts > 30) {
+        document.querySelector('[data-test-id="error-message"]').textContent = 'Payment processing timeout';
+        showState('error');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/payments/${paymentId}/public`);
+        if (!res.ok) throw new Error('Payment not found');
+        const payment = await res.json();
+
+        if (payment.status === 'success') {
+          document.querySelector('[data-test-id="payment-id"]').textContent = payment.id;
+          showState('success');
+        } else if (payment.status === 'failed') {
+          document.querySelector('[data-test-id="error-message"]').textContent = payment.error_description || 'Payment was declined';
+          showState('error');
+        } else {
+          setTimeout(() => pollPaymentStatus(paymentId, attempts + 1), 2000);
+        }
+      } catch (err) {
+        document.querySelector('[data-test-id="error-message"]').textContent = err.message;
+        showState('error');
+      }
+    }
+
+    function showState(state) {
+      document.getElementById('processing').classList.remove('visible');
+      document.getElementById('success').classList.remove('visible');
+      document.getElementById('error').classList.remove('visible');
+      document.getElementById(state).classList.add('visible');
+    }
+  </script>
+</body>
+</html>
